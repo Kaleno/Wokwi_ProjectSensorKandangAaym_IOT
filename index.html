@@ -1,0 +1,1225 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Smart Farming IoT - Kandang Ayam ESP32</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+      @keyframes spinSlow {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .fan-spin {
+        animation: spinSlow 0.9s linear infinite;
+      }
+      @keyframes pulseFast {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+      .buzzer-pulse {
+        animation: pulseFast 0.6s ease-in-out infinite;
+      }
+      .logo-ayam {
+        width: 36px;
+        height: 36px;
+        flex-shrink: 0;
+      }
+      .logo-ayam-lg {
+        width: 48px;
+        height: 48px;
+      }
+    </style>
+  </head>
+  <body class="bg-slate-950 text-slate-100 font-sans min-h-screen flex flex-col selection:bg-emerald-500 selection:text-slate-950">
+    <!-- HALAMAN LOGIN & DAFTAR AKUN -->
+    <div id="login-container" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4">
+      <div class="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 shadow-2xl space-y-6">
+        <div class="text-center space-y-2">
+          <div class="inline-flex items-center justify-center gap-2">
+            <svg class="logo-ayam logo-ayam-lg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <circle cx="32" cy="32" r="30" fill="#064e3b" stroke="#34d399" stroke-width="2"/>
+              <ellipse cx="34" cy="36" rx="14" ry="12" fill="#fbbf24"/>
+              <circle cx="28" cy="28" r="9" fill="#f59e0b"/>
+              <circle cx="25" cy="26" r="2.2" fill="#0f172a"/>
+              <path d="M18 28 L10 30 L18 32 Z" fill="#f97316"/>
+              <path d="M34 18 L36 10 L40 18 L44 12 L42 20" fill="#ef4444"/>
+              <path d="M42 40 Q50 36 52 44 Q46 48 42 44 Z" fill="#f59e0b"/>
+              <path d="M28 46 L26 52 M32 46 L32 53 M36 46 L38 52" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h1 class="text-xl font-bold text-white">Smart Farming IoT — Kandang Ayam</h1>
+          <p id="auth-subtitle" class="text-xs text-slate-400">Masuk ke panel kontrol ventilasi & suhu otomatis</p>
+        </div>
+
+        <div id="auth-alert" class="hidden text-xs p-3 rounded-xl border"></div>
+
+        <!-- Form Login -->
+        <form id="login-form" class="space-y-4" onsubmit="handleLogin(event)">
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-300">Username</label>
+            <input id="username" type="text" required placeholder="admin" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500" />
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-300">Password</label>
+            <input id="password" type="password" required placeholder="admin123" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500" />
+          </div>
+          <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3 rounded-xl text-sm transition-colors">Masuk ke Dashboard</button>
+        </form>
+
+        <!-- Form Registrasi -->
+        <form id="register-form" class="hidden space-y-4" onsubmit="handleRegister(event)">
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-300">Username Baru</label>
+            <input id="reg-username" type="text" required placeholder="contoh: operator1" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500" />
+          </div>
+          <div class="space-y-1.5">
+            <label class="text-xs font-semibold text-slate-300">Password Baru</label>
+            <input
+              id="reg-password"
+              type="password"
+              required
+              minlength="4"
+              placeholder="Minimal 4 karakter"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white focus:outline-none focus:border-cyan-500"
+            />
+          </div>
+          <button type="submit" class="w-full bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold py-3 rounded-xl text-sm transition-colors">Buat Akun Baru</button>
+        </form>
+
+        <div class="pt-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <span>Default: <strong class="text-slate-200">admin</strong> / <strong class="text-slate-200">admin123</strong></span>
+          <button type="button" id="auth-toggle-btn" onclick="toggleAuthMode()" class="text-emerald-400 font-bold hover:underline">Buat Akun</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DASHBOARD UTAMA -->
+    <div id="dashboard-container" class="hidden flex-1 flex flex-col">
+      <header class="bg-slate-900 border-b border-slate-800 px-4 py-3 sticky top-0 z-40">
+        <div class="max-w-7xl mx-auto flex flex-col md:flex-row items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <svg class="logo-ayam" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <circle cx="32" cy="32" r="30" fill="#064e3b" stroke="#34d399" stroke-width="2"/>
+              <ellipse cx="34" cy="36" rx="14" ry="12" fill="#fbbf24"/>
+              <circle cx="28" cy="28" r="9" fill="#f59e0b"/>
+              <circle cx="25" cy="26" r="2.2" fill="#0f172a"/>
+              <path d="M18 28 L10 30 L18 32 Z" fill="#f97316"/>
+              <path d="M34 18 L36 10 L40 18 L44 12 L42 20" fill="#ef4444"/>
+              <path d="M42 40 Q50 36 52 44 Q46 48 42 44 Z" fill="#f59e0b"/>
+              <path d="M28 46 L26 52 M32 46 L32 53 M36 46 L38 52" stroke="#b45309" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h1 class="text-base font-bold text-white">Smart Farming IoT — Kandang Ayam</h1>
+                <span class="px-2 py-0.5 text-[11px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 rounded-full">ESP32</span>
+                <span id="header-conn-badge" class="px-2 py-0.5 text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 rounded-full"> Simulasi Lokal </span>
+              </div>
+              <p class="text-xs text-slate-400">Kontrol Suhu, Kelembapan & Amonia Closed House</p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300"> User: <strong id="logged-user-name" class="text-emerald-400">admin</strong> </span>
+            <span id="clock" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 font-mono text-slate-300">00:00:00</span>
+            <button onclick="toggleAutoStream()" id="btn-auto-stream" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-cyan-500/15 text-cyan-300 border-cyan-500/40">
+              <i data-lucide="play" class="w-3.5 h-3.5"></i>
+              <span id="auto-stream-text">Auto-Stream: OFF</span>
+            </button>
+            <button onclick="toggleManualMode()" id="btn-manual-mode" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-emerald-500/20 text-emerald-300 border-emerald-500/50">
+              <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
+              <span id="manual-mode-text">Mode: OTOMATIS</span>
+            </button>
+            <button onclick="handleLogout()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/20 text-red-300 border border-red-500/30 hover:bg-red-500/30"><i data-lucide="log-out" class="w-3.5 h-3.5"></i> Logout</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- TAB NAVIGASI -->
+      <div class="bg-slate-900/60 border-b border-slate-800 px-4">
+        <div class="max-w-7xl mx-auto flex gap-2 py-2 overflow-x-auto">
+          <button onclick="switchTab('overview')" id="tab-btn-overview" class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 text-slate-950">
+            <i data-lucide="activity" class="w-4 h-4"></i> Monitoring
+          </button>
+          <button onclick="switchTab('analytics')" id="tab-btn-analytics" class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white">
+            <i data-lucide="layers" class="w-4 h-4"></i> Grafik & Log
+          </button>
+          <button onclick="switchTab('settings')" id="tab-btn-settings" class="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white">
+            <i data-lucide="settings" class="w-4 h-4"></i> Pengaturan & Koneksi
+          </button>
+        </div>
+      </div>
+
+      <main class="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6 space-y-6">
+        <!-- BANNER BAHAYA (SUHU & GAS) -->
+        <div id="hazard-banner" class="hidden bg-red-950/90 border-2 border-red-500 rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div class="flex items-center gap-3">
+            <div class="p-3 bg-red-500/20 text-red-400 rounded-xl">
+              <i data-lucide="alert-triangle" class="w-6 h-6"></i>
+            </div>
+            <div>
+              <h3 id="hazard-title" class="text-sm font-bold text-red-200">PERINGATAN BAHAYA KANDANG!</h3>
+              <p id="hazard-desc" class="text-xs text-red-300"></p>
+            </div>
+          </div>
+          <span class="px-3 py-1 bg-red-600 text-white text-xs font-bold rounded-full uppercase">Kritis</span>
+        </div>
+
+        <!-- TAB 1: MONITORING -->
+        <div id="tab-overview" class="space-y-6">
+          <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+              <div class="space-y-1">
+                <h2 class="text-sm font-bold text-white flex items-center gap-2"><i data-lucide="sliders" class="w-4 h-4 text-emerald-400"></i> Input Sensor & Skenario Kandang</h2>
+                <p id="sensor-source-hint" class="text-[11px] text-amber-300/90">Sumber data: Simulasi Lokal — klik "Simpan & Test Koneksi" agar sinkron dengan LCD Wokwi</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="text-slate-400">Fase Umur:</span>
+                <select id="select-flock-phase" onchange="applyFlockPhase(this.value)" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-emerald-300 font-semibold">
+                  <option value="custom">Manual / Custom</option>
+                  <option value="doc">Fase DOC (1–14 Hari) • 32°C</option>
+                  <option value="grower">Fase Grower (15–28 Hari) • 28°C</option>
+                  <option value="finisher">Fase Finisher (>28 Hari) • 25°C</option>
+                </select>
+
+                <span class="text-slate-400 ml-1">Preset:</span>
+                <button onclick="setPreset(27, 60, 120)" class="px-2.5 py-1 rounded bg-slate-800 text-emerald-400 border border-slate-700">Normal (27°C)</button>
+                <button onclick="setPreset(36, 45, 190)" class="px-2.5 py-1 rounded bg-slate-800 text-amber-400 border border-slate-700">Panas (36°C)</button>
+                <button onclick="setPreset(31, 70, 450)" class="px-2.5 py-1 rounded bg-slate-800 text-red-400 border border-slate-700">Gas Tinggi (450 PPM)</button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+              <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="text-slate-300 font-semibold">Suhu DHT22</span>
+                  <span id="val-temp" class="font-mono font-bold text-rose-400">32°C</span>
+                </div>
+                <input id="input-temp" type="range" min="18" max="45" value="32" oninput="updateSensor('temp', this.value)" class="w-full accent-rose-500 h-2 bg-slate-800 rounded-lg" />
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="text-slate-300 font-semibold">Kelembapan DHT22</span>
+                  <span id="val-hum" class="font-mono font-bold text-cyan-400">65%</span>
+                </div>
+                <input id="input-hum" type="range" min="20" max="95" value="65" oninput="updateSensor('hum', this.value)" class="w-full accent-cyan-500 h-2 bg-slate-800 rounded-lg" />
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="text-slate-300 font-semibold">Gas Amonia MQ-2</span>
+                  <span id="val-gas" class="font-mono font-bold text-amber-400">180 PPM</span>
+                </div>
+                <input id="input-gas" type="range" min="50" max="600" value="180" oninput="updateSensor('gas', this.value)" class="w-full accent-amber-500 h-2 bg-slate-800 rounded-lg" />
+              </div>
+
+              <div class="bg-slate-950 p-4 rounded-xl border border-slate-800">
+                <div class="flex justify-between text-xs mb-2">
+                  <span class="text-slate-300 font-semibold">Set-Point Target</span>
+                  <span id="val-setpoint" class="font-mono font-bold text-emerald-400">30°C</span>
+                </div>
+                <input id="input-setpoint" type="range" min="24" max="38" value="30" oninput="updateSensor('setpoint', this.value)" class="w-full accent-emerald-500 h-2 bg-slate-800 rounded-lg" />
+              </div>
+            </div>
+          </section>
+
+          <!-- KARTU TELEMETRI -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div id="card-temp-box" class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <span class="text-xs uppercase text-slate-400 font-semibold">Suhu Kandang</span>
+              <h3 id="card-temp" class="text-3xl font-extrabold font-mono text-white mt-1">32°C</h3>
+              <p class="text-xs text-slate-400 mt-3">Target Set-Point: <strong id="card-target" class="text-slate-200 font-mono">30°C</strong></p>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <span class="text-xs uppercase text-slate-400 font-semibold">Kelembapan Udara</span>
+              <h3 id="card-hum" class="text-3xl font-extrabold font-mono text-white mt-1">65%</h3>
+              <p class="text-xs text-cyan-300 mt-3">Rentang nyaman ayam: 50%–75%</p>
+            </div>
+
+            <div id="card-gas-box" class="bg-slate-900 border border-slate-800 rounded-2xl p-5">
+              <span class="text-xs uppercase text-slate-400 font-semibold">Kadar Gas MQ-2</span>
+              <h3 id="card-gas" class="text-3xl font-extrabold font-mono text-white mt-1">180 PPM</h3>
+              <p class="text-xs mt-3">Status: <strong id="card-gas-status" class="text-emerald-400">Aman</strong></p>
+            </div>
+          </div>
+
+          <!-- AKTUATOR & LCD 1602 -->
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+              <h2 class="text-sm font-bold text-white flex items-center gap-2"><i data-lucide="power" class="w-4 h-4 text-emerald-400"></i> Visualisasi Aktuator & Override Manual</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <!-- Kipas Exhaust -->
+                <div id="box-fan" class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="text-xs text-slate-400">Kipas Exhaust</span>
+                      <div id="txt-fan" class="text-base font-bold font-mono text-slate-400 mt-1">OFF</div>
+                    </div>
+                    <div id="icon-fan-wrap" class="p-2 rounded-lg bg-slate-900 text-slate-500">
+                      <i id="icon-fan" data-lucide="fan" class="w-5 h-5"></i>
+                    </div>
+                  </div>
+                  <button id="btn-toggle-fan" onclick="toggleManualActuator('fan')" class="hidden px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-200">ON</button>
+                </div>
+
+                <!-- Ventilasi Servo -->
+                <div id="box-vent" class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3">
+                  <div class="space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                      <div>
+                        <span class="text-xs text-slate-400">Ventilasi Servo</span>
+                        <div id="txt-vent" class="text-base font-bold font-mono text-slate-400 mt-1">CLOSED (0°)</div>
+                      </div>
+                      <span id="badge-servo-angle" class="px-2 py-0.5 rounded text-[11px] font-mono bg-slate-900 text-slate-400 border border-slate-800">0°</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden">
+                      <div id="bar-servo" class="h-full w-0 bg-cyan-400 transition-all duration-300"></div>
+                    </div>
+                  </div>
+                  <button id="btn-toggle-vent" onclick="toggleManualActuator('vent')" class="hidden px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-200">BUKA</button>
+                </div>
+
+                <!-- Alarm Buzzer -->
+                <div id="box-buzzer" class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="text-xs text-slate-400">Alarm Buzzer</span>
+                      <div id="txt-buzzer" class="text-base font-bold font-mono text-slate-400 mt-1">STANDBY</div>
+                    </div>
+                    <div id="icon-buzzer-wrap" class="p-2 rounded-lg bg-slate-900 text-slate-500">
+                      <i data-lucide="bell-ring" class="w-5 h-5"></i>
+                    </div>
+                  </div>
+                  <button id="btn-toggle-buzzer" onclick="toggleManualActuator('buzzer')" class="hidden px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-200">TEST</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between">
+              <div>
+                <h3 class="text-xs font-bold uppercase text-slate-400 mb-3">Display LCD 1602 I2C <span id="lcd-sync-badge" class="normal-case font-mono text-slate-500">(lokal)</span></h3>
+                <div class="bg-emerald-950 border-4 border-slate-800 rounded-xl p-4 font-mono text-emerald-300 space-y-2 tracking-tight">
+                  <div id="lcd-line1" class="text-xs sm:text-sm whitespace-nowrap overflow-hidden">T:32C S:30C H:65%</div>
+                  <div id="lcd-line2" class="text-xs sm:text-sm font-bold text-emerald-400 whitespace-nowrap overflow-hidden">GAS:180 AMAN</div>
+                  <div id="lcd-line3" class="text-[11px] flex justify-between text-emerald-200/80 pt-1 border-t border-emerald-900"><span>SRV:0°</span><span>Sumber: Lokal</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: GRAFIK & LOG -->
+        <div id="tab-analytics" class="hidden space-y-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 class="text-sm font-bold text-white">Grafik & Log — Database Lokal</h2>
+                <p class="text-[11px] text-slate-400 mt-0.5">Data tersimpan di browser (localStorage) dengan tanggal lengkap</p>
+              </div>
+              <div class="flex flex-wrap items-end gap-2 text-xs">
+                <div>
+                  <label class="block text-slate-400 mb-1">Dari tanggal</label>
+                  <input id="filter-date-from" type="date" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200" />
+                </div>
+                <div>
+                  <label class="block text-slate-400 mb-1">Sampai tanggal</label>
+                  <input id="filter-date-to" type="date" class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200" />
+                </div>
+                <button onclick="applyHistoryFilter()" class="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 font-semibold hover:bg-slate-700">Terapkan</button>
+                <button onclick="exportTelemetryCSV()" class="px-3 py-1.5 rounded-lg bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold hover:bg-emerald-500/30">Export CSV</button>
+                <button onclick="exportReportJSON()" class="px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold hover:bg-cyan-500/30">Export JSON</button>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span id="chart-sync-status" class="text-emerald-400 font-mono">Sinkronisasi aktif (tiap 2.5s)</span>
+              <span id="db-stats" class="text-slate-400 font-mono">DB: 0 telemetri · 0 log</span>
+            </div>
+            <div class="h-72"><canvas id="telemetryChart"></canvas></div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+            <div class="flex justify-between items-center">
+              <h2 class="text-sm font-bold text-white">Log Aktivitas Otomatis</h2>
+              <button onclick="clearLogs()" class="text-xs text-slate-400 hover:text-white">Bersihkan</button>
+            </div>
+            <div id="log-container" class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs max-h-56 overflow-y-auto space-y-1.5"></div>
+          </div>
+        </div>
+
+        <!-- TAB 3: PENGATURAN & KONEKSI -->
+        <div id="tab-settings" class="hidden space-y-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h2 class="text-sm font-bold text-white">Ambang Batas (Threshold)</h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label class="block text-slate-300 mb-1">Batas Maksimal Suhu (°C)</label>
+                <input id="cfg-max-temp" type="number" value="32" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-300 mb-1">Batas Maksimal Gas Amonia (PPM)</label>
+                <input id="cfg-max-gas" type="number" value="300" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
+              </div>
+            </div>
+            <button onclick="saveSettings()" class="px-5 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs">Simpan Pengaturan</button>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <h2 class="text-sm font-bold text-white">Konfigurasi Koneksi ESP32 / Wokwi</h2>
+              <span id="conn-status-text" class="text-xs font-mono px-2.5 py-1 rounded-full bg-slate-800 text-slate-300"> Status: Simulasi Lokal (Disconnected) </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label class="block text-slate-300 mb-1">MQTT Broker / Host</label>
+                <input id="cfg-mqtt-host" type="text" value="wss://broker.emqx.io:8084/mqtt" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-300 mb-1">Topic Telemetri / Kontrol</label>
+                <input id="cfg-mqtt-topic" type="text" value="kandang/esp32/kontrol" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-300 mb-1">IP / Endpoint HTTP ESP32</label>
+                <input id="cfg-http-url" type="text" value="http://192.168.1.100/control" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="saveAndTestConnection()" class="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs">Simpan & Test Koneksi</button>
+              <button onclick="disconnectDevice()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 border border-slate-700 font-semibold text-xs">Putuskan (Mode Simulasi)</button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <script>
+      const state = {
+        temp: 32,
+        hum: 65,
+        gas: 180,
+        setpoint: 30,
+        maxTemp: 32,
+        maxGas: 300,
+        manualMode: false,
+        manualFan: false,
+        manualVent: false,
+        manualBuzzer: false,
+        autoStream: false,
+        connected: false,
+        lastEsp32At: 0,
+        mqttHost: "wss://broker.emqx.io:8084/mqtt",
+        mqttTopic: "kandang/esp32/kontrol",
+        httpUrl: "http://192.168.1.100/control",
+        history: [],
+        logs: [],
+      };
+
+      const prevSnapshot = {
+        fan: null,
+        vent: null,
+        buzzer: null,
+        tempDanger: null,
+        gasDanger: null,
+      };
+
+      let isRegisterMode = false;
+      let telemetryChart;
+      let mqttClient = null;
+      let filterFrom = null;
+      let filterTo = null;
+
+      const DB_KEYS = {
+        users: "iot_kandang_users",
+        history: "iot_kandang_telemetry_db",
+        logs: "iot_kandang_logs_db",
+      };
+      const MAX_HISTORY = 5000;
+      const MAX_LOGS = 1000;
+
+      function getUsers() {
+        const saved = localStorage.getItem(DB_KEYS.users);
+        return saved ? JSON.parse(saved) : { admin: "admin123" };
+      }
+
+      function saveUsers(users) {
+        localStorage.setItem(DB_KEYS.users, JSON.stringify(users));
+      }
+
+      function loadDb() {
+        try {
+          const hist = JSON.parse(localStorage.getItem(DB_KEYS.history) || "[]");
+          const logs = JSON.parse(localStorage.getItem(DB_KEYS.logs) || "[]");
+          state.history = Array.isArray(hist) ? hist : [];
+          state.logs = Array.isArray(logs) ? logs : [];
+        } catch (_) {
+          state.history = [];
+          state.logs = [];
+        }
+      }
+
+      function persistHistory() {
+        localStorage.setItem(DB_KEYS.history, JSON.stringify(state.history.slice(-MAX_HISTORY)));
+      }
+
+      function persistLogs() {
+        localStorage.setItem(DB_KEYS.logs, JSON.stringify(state.logs.slice(0, MAX_LOGS)));
+      }
+
+      function formatDateTime(d = new Date()) {
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+      }
+
+      function toDateKey(isoOrStr) {
+        if (!isoOrStr) return "";
+        const d = new Date(isoOrStr);
+        if (Number.isNaN(d.getTime())) return String(isoOrStr).slice(0, 10);
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }
+
+      function chartLabel(isoOrDatetime) {
+        const d = new Date(isoOrDatetime);
+        if (Number.isNaN(d.getTime())) return String(isoOrDatetime);
+        const pad = (n) => String(n).padStart(2, "0");
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+      }
+
+      function getFilteredHistory() {
+        if (!filterFrom && !filterTo) return state.history;
+        return state.history.filter((r) => {
+          const key = toDateKey(r.iso || r.time);
+          if (filterFrom && key < filterFrom) return false;
+          if (filterTo && key > filterTo) return false;
+          return true;
+        });
+      }
+
+      function getFilteredLogs() {
+        if (!filterFrom && !filterTo) return state.logs;
+        return state.logs.filter((l) => {
+          const key = toDateKey(l.iso || l.time);
+          if (filterFrom && key < filterFrom) return false;
+          if (filterTo && key > filterTo) return false;
+          return true;
+        });
+      }
+
+      function updateDbStats() {
+        const el = document.getElementById("db-stats");
+        if (!el) return;
+        const fh = getFilteredHistory().length;
+        const fl = getFilteredLogs().length;
+        el.innerText = `DB: ${state.history.length} telemetri · ${state.logs.length} log` + (filterFrom || filterTo ? ` | Filter: ${fh} telemetri · ${fl} log` : "");
+      }
+
+      function refreshChartFromDb() {
+        if (!telemetryChart) return;
+        const rows = getFilteredHistory().slice(-60);
+        telemetryChart.data.labels = rows.map((r) => chartLabel(r.iso || r.time));
+        telemetryChart.data.datasets[0].data = rows.map((r) => r.temp);
+        telemetryChart.data.datasets[1].data = rows.map((r) => r.setpoint);
+        telemetryChart.data.datasets[2].data = rows.map((r) => r.gas);
+        telemetryChart.update("none");
+        updateDbStats();
+      }
+
+      function applyHistoryFilter() {
+        filterFrom = document.getElementById("filter-date-from").value || null;
+        filterTo = document.getElementById("filter-date-to").value || null;
+        refreshChartFromDb();
+        renderLogs();
+        addLog(`Filter tanggal diterapkan: ${filterFrom || "…"} s/d ${filterTo || "…"}`, "info");
+      }
+
+      function initDateFilters() {
+        const today = toDateKey(new Date().toISOString());
+        const fromEl = document.getElementById("filter-date-from");
+        const toEl = document.getElementById("filter-date-to");
+        if (fromEl && !fromEl.value) fromEl.value = today;
+        if (toEl && !toEl.value) toEl.value = today;
+        filterFrom = today;
+        filterTo = today;
+      }
+
+      function toggleAuthMode() {
+        isRegisterMode = !isRegisterMode;
+        document.getElementById("login-form").classList.toggle("hidden", isRegisterMode);
+        document.getElementById("register-form").classList.toggle("hidden", !isRegisterMode);
+        document.getElementById("auth-subtitle").innerText = isRegisterMode ? "Buat akun baru untuk mengakses dashboard" : "Masuk ke panel kontrol ventilasi & suhu otomatis";
+        document.getElementById("auth-toggle-btn").innerText = isRegisterMode ? "Kembali Login" : "Buat Akun";
+        document.getElementById("auth-alert").classList.add("hidden");
+      }
+
+      function showAuthAlert(msg, isSuccess = false) {
+        const el = document.getElementById("auth-alert");
+        el.className = isSuccess ? "text-xs p-3 rounded-xl border bg-emerald-950/80 border-emerald-500/50 text-emerald-300" : "text-xs p-3 rounded-xl border bg-red-950/80 border-red-500/50 text-red-300";
+        el.innerText = msg;
+        el.classList.remove("hidden");
+      }
+
+      function handleRegister(e) {
+        e.preventDefault();
+        const u = document.getElementById("reg-username").value.trim();
+        const p = document.getElementById("reg-password").value.trim();
+        const users = getUsers();
+
+        if (users[u]) {
+          showAuthAlert("Username sudah digunakan.");
+          return;
+        }
+        users[u] = p;
+        saveUsers(users);
+        showAuthAlert("Akun berhasil dibuat! Silakan login.", true);
+        document.getElementById("reg-username").value = "";
+        document.getElementById("reg-password").value = "";
+        setTimeout(() => {
+          toggleAuthMode();
+          document.getElementById("username").value = u;
+        }, 900);
+      }
+
+      function handleLogin(e) {
+        e.preventDefault();
+        const u = document.getElementById("username").value.trim();
+        const p = document.getElementById("password").value.trim();
+        const users = getUsers();
+
+        if (users[u] && users[u] === p) {
+          document.getElementById("login-container").classList.add("hidden");
+          document.getElementById("dashboard-container").classList.remove("hidden");
+          document.getElementById("logged-user-name").innerText = u;
+          addLog(`Login berhasil sebagai '${u}'.`, "success");
+          evaluateSystem();
+          pushTelemetryPoint();
+          logPeriodicSensorStatus();
+          // Auto-connect MQTT agar LCD Wokwi langsung sinkron ke dashboard
+          saveAndTestConnection();
+        } else {
+          showAuthAlert("Username atau password salah.");
+        }
+      }
+
+      function handleLogout() {
+        state.autoStream = false;
+        updateAutoStreamButton();
+        document.getElementById("dashboard-container").classList.add("hidden");
+        document.getElementById("login-container").classList.remove("hidden");
+        addLog("Pengguna logout.", "info");
+      }
+
+      function playBuzzerAudio() {
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "square";
+          osc.frequency.setValueAtTime(880, ctx.currentTime);
+          gain.gain.setValueAtTime(0.08, ctx.currentTime);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(() => {
+            osc.stop();
+            ctx.close();
+          }, 300);
+        } catch (_) {}
+      }
+
+      function switchTab(tab) {
+        ["overview", "analytics", "settings"].forEach((t) => {
+          document.getElementById(`tab-${t}`).classList.toggle("hidden", t !== tab);
+          document.getElementById(`tab-btn-${t}`).className =
+            t === tab ? "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 text-slate-950" : "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
+        });
+        if (tab === "analytics" && telemetryChart) {
+          telemetryChart.resize();
+        }
+      }
+
+      function isEsp32Live() {
+        return state.connected && state.lastEsp32At > 0 && Date.now() - state.lastEsp32At < 8000;
+      }
+
+      function setSensorInputsLocked(locked) {
+        ["input-temp", "input-hum", "input-gas", "input-setpoint"].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = locked;
+        });
+        const hint = document.getElementById("sensor-source-hint");
+        if (!hint) return;
+        if (locked) {
+          hint.className = "text-[11px] text-emerald-300/90";
+          hint.innerText = "Sumber data: ESP32 Wokwi (live) — slider dikunci agar tidak menimpa LCD fisik";
+        } else {
+          hint.className = "text-[11px] text-amber-300/90";
+          hint.innerText = 'Sumber data: Simulasi Lokal — klik "Simpan & Test Koneksi" agar sinkron dengan LCD Wokwi';
+        }
+      }
+
+      function updateSensor(type, val) {
+        if (isEsp32Live() && ["temp", "hum", "gas", "setpoint"].includes(type)) {
+          // Jangan izinkan slider lokal menimpa data ESP32
+          document.getElementById("input-temp").value = state.temp;
+          document.getElementById("input-hum").value = state.hum;
+          document.getElementById("input-gas").value = state.gas;
+          document.getElementById("input-setpoint").value = state.setpoint;
+          return;
+        }
+        state[type] = Number(val);
+        document.getElementById("val-temp").innerText = `${state.temp}°C`;
+        document.getElementById("val-hum").innerText = `${state.hum}%`;
+        document.getElementById("val-gas").innerText = `${state.gas} PPM`;
+        document.getElementById("val-setpoint").innerText = `${state.setpoint}°C`;
+        evaluateSystem();
+      }
+
+      function setPreset(t, h, g) {
+        if (isEsp32Live()) {
+          addLog("Preset diabaikan: dashboard sedang mengikuti data live ESP32/Wokwi.", "warning");
+          return;
+        }
+        document.getElementById("input-temp").value = t;
+        document.getElementById("input-hum").value = h;
+        document.getElementById("input-gas").value = g;
+        state.temp = t;
+        state.hum = h;
+        state.gas = g;
+        document.getElementById("val-temp").innerText = `${t}°C`;
+        document.getElementById("val-hum").innerText = `${h}%`;
+        document.getElementById("val-gas").innerText = `${g} PPM`;
+        addLog(`Preset diterapkan: Suhu ${t}°C, Gas ${g} PPM`, "warning");
+        evaluateSystem();
+        pushTelemetryPoint();
+      }
+
+      function applyFlockPhase(phase) {
+        const profiles = {
+          doc: { setpoint: 32, maxTemp: 34, maxGas: 250, label: "Fase DOC (1–14 Hari)" },
+          grower: { setpoint: 28, maxTemp: 31, maxGas: 300, label: "Fase Grower (15–28 Hari)" },
+          finisher: { setpoint: 25, maxTemp: 28, maxGas: 350, label: "Fase Finisher (>28 Hari)" },
+        };
+        if (!profiles[phase]) return;
+        const p = profiles[phase];
+        state.setpoint = p.setpoint;
+        state.maxTemp = p.maxTemp;
+        state.maxGas = p.maxGas;
+        document.getElementById("input-setpoint").value = p.setpoint;
+        document.getElementById("val-setpoint").innerText = `${p.setpoint}°C`;
+        document.getElementById("cfg-max-temp").value = p.maxTemp;
+        document.getElementById("cfg-max-gas").value = p.maxGas;
+        addLog(`Profil umur diterapkan: ${p.label} (Set-Point ${p.setpoint}°C, Max Gas ${p.maxGas} PPM)`, "success");
+        evaluateSystem();
+      }
+
+      function toggleAutoStream() {
+        if (isEsp32Live() && !state.autoStream) {
+          addLog("Auto-Stream tidak bisa ON saat data live ESP32 aktif (akan bentrok dengan LCD Wokwi).", "warning");
+          return;
+        }
+        state.autoStream = !state.autoStream;
+        updateAutoStreamButton();
+        addLog(`Auto-Stream sensor ${state.autoStream ? "DIAKTIFKAN" : "DIMATIKAN"}.`, "info");
+      }
+
+      function updateAutoStreamButton() {
+        const btn = document.getElementById("btn-auto-stream");
+        document.getElementById("auto-stream-text").innerText = state.autoStream ? "Auto-Stream: ON" : "Auto-Stream: OFF";
+        btn.className = state.autoStream
+          ? "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-cyan-500/25 text-cyan-200 border-cyan-400"
+          : "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-cyan-500/15 text-cyan-300 border-cyan-500/40";
+      }
+
+      function stepAutoStream() {
+        if (!state.autoStream || isEsp32Live()) return;
+        const dTemp = Math.round((Math.random() * 2 - 1) * 10) / 10;
+        const dHum = Math.round(Math.random() * 3 - 1.5);
+        const dGas = Math.round(Math.random() * 18 - 8);
+        state.temp = Math.min(45, Math.max(18, Math.round((state.temp + dTemp) * 10) / 10));
+        state.hum = Math.min(95, Math.max(20, Math.round(state.hum + dHum)));
+        state.gas = Math.min(600, Math.max(50, Math.round(state.gas + dGas)));
+
+        document.getElementById("input-temp").value = state.temp;
+        document.getElementById("input-hum").value = state.hum;
+        document.getElementById("input-gas").value = state.gas;
+        document.getElementById("val-temp").innerText = `${state.temp}°C`;
+        document.getElementById("val-hum").innerText = `${state.hum}%`;
+        document.getElementById("val-gas").innerText = `${state.gas} PPM`;
+        evaluateSystem();
+      }
+
+      function sendControlPayload(fanActive, ventOpen, buzzerActive) {
+        if (!state.connected || !mqttClient || !mqttClient.connected) return;
+        const payload = JSON.stringify({
+          source: "WEB",
+          mode: state.manualMode ? "MANUAL" : "AUTO",
+          setpoint: state.setpoint,
+          maxTemp: state.maxTemp,
+          maxGas: state.maxGas,
+          fan: fanActive ? 1 : 0,
+          servo: ventOpen ? 90 : 0,
+          buzzer: buzzerActive ? 1 : 0,
+          timestamp: new Date().toISOString(),
+        });
+        mqttClient.publish(state.mqttTopic + "/cmd", payload);
+      }
+
+      function evaluateSystem() {
+        const tempDanger = state.temp > state.maxTemp || state.temp > state.setpoint;
+        const gasDanger = state.gas > state.maxGas;
+
+        const fanActive = state.manualMode ? state.manualFan : tempDanger || gasDanger;
+        const ventOpen = state.manualMode ? state.manualVent : tempDanger;
+        const buzzerActive = state.manualMode ? state.manualBuzzer : tempDanger || gasDanger;
+
+        if (prevSnapshot.tempDanger !== null && prevSnapshot.tempDanger !== tempDanger) {
+          addLog(tempDanger ? `Suhu kritis terdeteksi (${state.temp}°C > batas/set-point ${state.setpoint}°C).` : `Suhu kembali normal (${state.temp}°C).`, tempDanger ? "danger" : "success");
+        }
+        if (prevSnapshot.gasDanger !== null && prevSnapshot.gasDanger !== gasDanger) {
+          addLog(gasDanger ? `Gas amonia tinggi (${state.gas} PPM > ${state.maxGas} PPM)!` : `Kadar gas MQ-2 kembali aman (${state.gas} PPM).`, gasDanger ? "danger" : "success");
+        }
+
+        if (prevSnapshot.fan !== null && prevSnapshot.fan !== fanActive) {
+          addLog(`Kipas Exhaust berubah menjadi ${fanActive ? "ON" : "OFF"}.`, fanActive ? "warning" : "info");
+        }
+        if (prevSnapshot.vent !== null && prevSnapshot.vent !== ventOpen) {
+          addLog(`Ventilasi Servo berubah menjadi ${ventOpen ? "OPEN (90°)" : "CLOSED (0°)"}.`, "info");
+        }
+        if (prevSnapshot.buzzer !== null && prevSnapshot.buzzer !== buzzerActive) {
+          addLog(`Alarm Buzzer berubah menjadi ${buzzerActive ? "ALARM ON" : "STANDBY"}.`, buzzerActive ? "danger" : "info");
+        }
+
+        prevSnapshot.fan = fanActive;
+        prevSnapshot.vent = ventOpen;
+        prevSnapshot.buzzer = buzzerActive;
+        prevSnapshot.tempDanger = tempDanger;
+        prevSnapshot.gasDanger = gasDanger;
+
+        sendControlPayload(fanActive, ventOpen, buzzerActive);
+
+        document.getElementById("card-temp").innerText = `${state.temp}°C`;
+        document.getElementById("card-target").innerText = `${state.setpoint}°C`;
+        document.getElementById("card-hum").innerText = `${state.hum}%`;
+        document.getElementById("card-gas").innerText = `${state.gas} PPM`;
+
+        const banner = document.getElementById("hazard-banner");
+        const title = document.getElementById("hazard-title");
+        const desc = document.getElementById("hazard-desc");
+
+        if (tempDanger || gasDanger) {
+          banner.classList.remove("hidden");
+          if (!state.manualMode) playBuzzerAudio();
+          if (tempDanger && gasDanger) {
+            title.innerText = "PERINGATAN BAHAYA: SUHU TINGGI & GAS AMONIA TINGGI!";
+            desc.innerText = `Suhu ${state.temp}°C dan Gas ${state.gas} PPM melebihi batas aman.`;
+          } else if (tempDanger) {
+            title.innerText = "PERINGATAN BAHAYA: SUHU KANDANG TINGGI!";
+            desc.innerText = `Suhu ${state.temp}°C melebihi batas/set-point (${state.setpoint}°C).`;
+          } else {
+            title.innerText = "PERINGATAN BAHAYA: GAS AMONIA TINGGI!";
+            desc.innerText = `Kadar MQ-2 ${state.gas} PPM melebihi batas (${state.maxGas} PPM).`;
+          }
+        } else {
+          banner.classList.add("hidden");
+        }
+
+        document.getElementById("card-temp-box").className = tempDanger ? "bg-red-950/60 border-2 border-red-500 rounded-2xl p-5" : "bg-slate-900 border border-slate-800 rounded-2xl p-5";
+
+        document.getElementById("card-gas-box").className = gasDanger ? "bg-red-950/60 border-2 border-red-500 rounded-2xl p-5" : "bg-slate-900 border border-slate-800 rounded-2xl p-5";
+
+        const gasStatus = document.getElementById("card-gas-status");
+        gasStatus.innerText = gasDanger ? "Bahaya" : "Aman";
+        gasStatus.className = gasDanger ? "text-red-400 font-bold" : "text-emerald-400 font-semibold";
+
+        // Visualisasi Aktuator
+        document.getElementById("txt-fan").innerText = fanActive ? "ON" : "OFF";
+        document.getElementById("txt-fan").className = fanActive ? "text-base font-bold font-mono text-emerald-400 mt-1" : "text-base font-bold font-mono text-slate-400 mt-1";
+        document.getElementById("icon-fan").className = fanActive ? "w-5 h-5 fan-spin" : "w-5 h-5";
+        document.getElementById("icon-fan-wrap").className = fanActive ? "p-2 rounded-lg bg-emerald-500/20 text-emerald-400" : "p-2 rounded-lg bg-slate-900 text-slate-500";
+        document.getElementById("box-fan").className = fanActive
+          ? "p-4 rounded-xl bg-slate-950 border border-emerald-500/50 flex flex-col justify-between gap-3"
+          : "p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3";
+
+        document.getElementById("txt-vent").innerText = ventOpen ? "OPEN (90°)" : "CLOSED (0°)";
+        document.getElementById("txt-vent").className = ventOpen ? "text-base font-bold font-mono text-cyan-400 mt-1" : "text-base font-bold font-mono text-slate-400 mt-1";
+        document.getElementById("badge-servo-angle").innerText = ventOpen ? "90°" : "0°";
+        document.getElementById("badge-servo-angle").className = ventOpen
+          ? "px-2 py-0.5 rounded text-[11px] font-mono bg-cyan-500/20 text-cyan-300 border border-cyan-500/40"
+          : "px-2 py-0.5 rounded text-[11px] font-mono bg-slate-900 text-slate-400 border border-slate-800";
+        document.getElementById("bar-servo").style.width = ventOpen ? "100%" : "8%";
+        document.getElementById("box-vent").className = ventOpen
+          ? "p-4 rounded-xl bg-slate-950 border border-cyan-500/50 flex flex-col justify-between gap-3"
+          : "p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3";
+
+        document.getElementById("txt-buzzer").innerText = buzzerActive ? "ALARM ON" : "STANDBY";
+        document.getElementById("txt-buzzer").className = buzzerActive ? "text-base font-bold font-mono text-red-400 buzzer-pulse mt-1" : "text-base font-bold font-mono text-slate-400 mt-1";
+        document.getElementById("icon-buzzer-wrap").className = buzzerActive ? "p-2 rounded-lg bg-red-500/20 text-red-400 buzzer-pulse" : "p-2 rounded-lg bg-slate-900 text-slate-500";
+        document.getElementById("box-buzzer").className = buzzerActive
+          ? "p-4 rounded-xl bg-slate-950 border border-red-500/60 flex flex-col justify-between gap-3"
+          : "p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-col justify-between gap-3";
+
+        // Format LCD disamakan dengan firmware ESP32 (2 baris utama)
+        const tInt = Math.round(Number(state.temp));
+        const sInt = Math.round(Number(state.setpoint));
+        const hInt = Math.round(Number(state.hum));
+        const gInt = Math.round(Number(state.gas));
+        const lcdStatus = buzzerActive ? " BAHAYA!" : fanActive ? " FAN:ON" : " AMAN";
+        document.getElementById("lcd-line1").innerText = `T:${tInt}C S:${sInt}C H:${hInt}%`;
+        document.getElementById("lcd-line2").innerText = `GAS:${gInt}${lcdStatus}`;
+        const live = isEsp32Live();
+        document.getElementById("lcd-line3").innerHTML = `<span>SRV:${ventOpen ? "90°" : "0°"}</span><span>${live ? "Sumber: ESP32" : "Sumber: Lokal"}</span>`;
+        const lcdBadge = document.getElementById("lcd-sync-badge");
+        if (lcdBadge) {
+          lcdBadge.innerText = live ? "(sinkron ESP32)" : "(lokal)";
+          lcdBadge.className = live ? "normal-case font-mono text-emerald-400" : "normal-case font-mono text-slate-500";
+        }
+      }
+
+      function toggleManualMode() {
+        state.manualMode = !state.manualMode;
+        document.getElementById("manual-mode-text").innerText = state.manualMode ? "Mode: MANUAL" : "Mode: OTOMATIS";
+        document.getElementById("btn-manual-mode").className = state.manualMode
+          ? "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-amber-500/20 text-amber-300 border-amber-500/50"
+          : "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium bg-emerald-500/20 text-emerald-300 border-emerald-500/50";
+        ["btn-toggle-fan", "btn-toggle-vent", "btn-toggle-buzzer"].forEach((id) => {
+          document.getElementById(id).classList.toggle("hidden", !state.manualMode);
+        });
+        addLog(`Mode kontrol diubah ke ${state.manualMode ? "MANUAL OVERRIDE" : "OTOMATIS (ESP32)"}.`, "warning");
+        evaluateSystem();
+      }
+
+      function toggleManualActuator(act) {
+        if (act === "fan") {
+          state.manualFan = !state.manualFan;
+          document.getElementById("btn-toggle-fan").innerText = state.manualFan ? "OFF" : "ON";
+        } else if (act === "vent") {
+          state.manualVent = !state.manualVent;
+          document.getElementById("btn-toggle-vent").innerText = state.manualVent ? "TUTUP" : "BUKA";
+        } else if (act === "buzzer") {
+          state.manualBuzzer = !state.manualBuzzer;
+          document.getElementById("btn-toggle-buzzer").innerText = state.manualBuzzer ? "STOP" : "TEST";
+          if (state.manualBuzzer) playBuzzerAudio();
+        }
+        evaluateSystem();
+      }
+
+      function saveSettings() {
+        state.maxTemp = Number(document.getElementById("cfg-max-temp").value);
+        state.maxGas = Number(document.getElementById("cfg-max-gas").value);
+        addLog(`Threshold disimpan: Max Suhu ${state.maxTemp}°C, Max Gas ${state.maxGas} PPM`, "success");
+        evaluateSystem();
+      }
+
+      function markBrokerConnected(isBrokerOk) {
+        state.connected = isBrokerOk;
+        if (!isBrokerOk) {
+          state.lastEsp32At = 0;
+          setSensorInputsLocked(false);
+          document.getElementById("conn-status-text").innerText = "Status: Simulasi Lokal (Disconnected)";
+          document.getElementById("conn-status-text").className = "text-xs font-mono px-2.5 py-1 rounded-full bg-slate-800 text-slate-300";
+          document.getElementById("header-conn-badge").innerText = "Simulasi Lokal";
+          document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-slate-800 text-slate-300 border border-slate-700 rounded-full";
+          return;
+        }
+        document.getElementById("conn-status-text").innerText = `Status: Broker OK — menunggu data ESP32...`;
+        document.getElementById("conn-status-text").className = "text-xs font-mono px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40";
+        document.getElementById("header-conn-badge").innerText = "Broker Connected";
+        document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full";
+      }
+
+      function markEsp32Live() {
+        state.lastEsp32At = Date.now();
+        if (state.autoStream) {
+          state.autoStream = false;
+          updateAutoStreamButton();
+        }
+        setSensorInputsLocked(true);
+        document.getElementById("conn-status-text").innerText = `Status: Live ESP32 (${state.mqttTopic})`;
+        document.getElementById("conn-status-text").className = "text-xs font-mono px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+        document.getElementById("header-conn-badge").innerText = "ESP32 Live";
+        document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full";
+      }
+
+      function applyEsp32Telemetry(data) {
+        state.temp = Number(data.temp);
+        state.hum = Number(data.hum);
+        state.gas = Number(data.gas);
+        if (data.setpoint !== undefined) {
+          state.setpoint = Number(data.setpoint);
+          document.getElementById("input-setpoint").value = state.setpoint;
+          document.getElementById("val-setpoint").innerText = `${state.setpoint}°C`;
+        }
+        document.getElementById("input-temp").value = state.temp;
+        document.getElementById("input-hum").value = state.hum;
+        document.getElementById("input-gas").value = state.gas;
+        document.getElementById("val-temp").innerText = `${state.temp}°C`;
+        document.getElementById("val-hum").innerText = `${state.hum}%`;
+        document.getElementById("val-gas").innerText = `${state.gas} PPM`;
+        markEsp32Live();
+        evaluateSystem();
+      }
+
+      function saveAndTestConnection() {
+        let host = document.getElementById("cfg-mqtt-host").value.trim();
+        if (!host.startsWith("ws://") && !host.startsWith("wss://")) {
+          host = "wss://broker.emqx.io:8084/mqtt";
+          document.getElementById("cfg-mqtt-host").value = host;
+        }
+        state.mqttHost = host;
+        state.mqttTopic = document.getElementById("cfg-mqtt-topic").value.trim() || "kandang/esp32/kontrol";
+        state.httpUrl = document.getElementById("cfg-http-url").value.trim();
+
+        if (mqttClient) {
+          try {
+            mqttClient.removeAllListeners();
+            mqttClient.end(true);
+          } catch (_) {}
+          mqttClient = null;
+        }
+
+        addLog(`Menghubungkan ke ${state.mqttHost} (topic: ${state.mqttTopic})...`, "info");
+        markBrokerConnected(false);
+
+        mqttClient = mqtt.connect(state.mqttHost, {
+          clientId: "web-kandang-" + Math.random().toString(16).slice(2, 10),
+          clean: true,
+          reconnectPeriod: 3000,
+          connectTimeout: 10000,
+        });
+
+        mqttClient.on("connect", () => {
+          markBrokerConnected(true);
+          mqttClient.subscribe(state.mqttTopic, (err) => {
+            if (err) {
+              addLog(`Gagal subscribe topic ${state.mqttTopic}: ${err.message}`, "danger");
+              return;
+            }
+            addLog(`Broker terhubung. Menunggu publish ESP32 di topic ${state.mqttTopic}...`, "success");
+            addLog("Pastikan simulasi Wokwi sudah di-START agar data LCD muncul di dashboard.", "info");
+          });
+          sendControlPayload(prevSnapshot.fan, prevSnapshot.vent, prevSnapshot.buzzer);
+        });
+
+        mqttClient.on("message", (topic, message) => {
+          try {
+            const raw = message.toString();
+            const data = JSON.parse(raw);
+            // Terima payload ESP32 (atau payload sensor tanpa source selama ada temp)
+            const fromEsp = data.source === "ESP32" || (data.temp !== undefined && data.gas !== undefined && data.source !== "WEB");
+            if (fromEsp) {
+              applyEsp32Telemetry(data);
+            }
+          } catch (err) {
+            console.error("Format JSON tidak valid:", err);
+          }
+        });
+
+        mqttClient.on("reconnect", () => {
+          addLog("Mencoba reconnect MQTT...", "warning");
+        });
+
+        mqttClient.on("close", () => {
+          markBrokerConnected(false);
+        });
+
+        mqttClient.on("offline", () => {
+          markBrokerConnected(false);
+        });
+
+        mqttClient.on("error", (err) => {
+          addLog(`Gagal koneksi MQTT: ${err.message}`, "danger");
+        });
+      }
+
+      function disconnectDevice() {
+        if (mqttClient) {
+          try {
+            mqttClient.removeAllListeners();
+            mqttClient.end(true);
+          } catch (_) {}
+          mqttClient = null;
+        }
+        markBrokerConnected(false);
+        evaluateSystem();
+        addLog("Koneksi ESP32 diputus, kembali ke mode simulasi lokal.", "info");
+      }
+
+      function addLog(msg, type = "info") {
+        const now = new Date();
+        const entry = {
+          iso: now.toISOString(),
+          time: formatDateTime(now),
+          msg,
+          type,
+        };
+        state.logs.unshift(entry);
+        state.logs = state.logs.slice(0, MAX_LOGS);
+        persistLogs();
+        renderLogs();
+        updateDbStats();
+      }
+
+      function logPeriodicSensorStatus() {
+        const dash = document.getElementById("dashboard-container");
+        if (!dash || dash.classList.contains("hidden")) return;
+        addLog(
+          `Info berkala (15 menit): Suhu ${state.temp}°C | Kelembapan ${state.hum}% | Gas ${state.gas} PPM | Set-Point ${state.setpoint}°C`,
+          "info"
+        );
+      }
+
+      function renderLogs() {
+        const box = document.getElementById("log-container");
+        if (!box) return;
+        const colorMap = {
+          danger: "text-red-400",
+          warning: "text-amber-400",
+          success: "text-emerald-400",
+          info: "text-cyan-400",
+        };
+        const rows = getFilteredLogs().slice(0, 80);
+        box.innerHTML = rows
+          .map((l) => `<div class="border-b border-slate-900 pb-1"><span class="text-slate-500">[${l.time}]</span> <span class="${colorMap[l.type] || "text-emerald-400"} uppercase font-bold">[${l.type}]</span> ${l.msg}</div>`)
+          .join("");
+      }
+
+      function clearLogs() {
+        state.logs = [];
+        persistLogs();
+        renderLogs();
+        updateDbStats();
+      }
+
+      function initChart() {
+        const ctx = document.getElementById("telemetryChart").getContext("2d");
+        telemetryChart = new Chart(ctx, {
+          type: "line",
+          data: {
+            labels: [],
+            datasets: [
+              { label: "Suhu (°C)", data: [], borderColor: "#f43f5e", backgroundColor: "#f43f5e", tension: 0.3 },
+              { label: "Set-Point (°C)", data: [], borderColor: "#10b981", backgroundColor: "#10b981", borderDash: [5, 5], tension: 0.3 },
+              { label: "Gas (PPM)", data: [], borderColor: "#f59e0b", backgroundColor: "#f59e0b", tension: 0.3 },
+            ],
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            scales: {
+              x: { ticks: { color: "#94a3b8", maxRotation: 45, minRotation: 0 }, grid: { color: "#1e293b" } },
+              y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+            },
+            plugins: {
+              legend: { labels: { color: "#e2e8f0" } },
+            },
+          },
+        });
+        refreshChartFromDb();
+      }
+
+      function pushTelemetryPoint() {
+        if (!telemetryChart) return;
+        const now = new Date();
+        state.history.push({
+          iso: now.toISOString(),
+          time: formatDateTime(now),
+          temp: state.temp,
+          hum: state.hum,
+          gas: state.gas,
+          setpoint: state.setpoint,
+          fan: prevSnapshot.fan ? "ON" : "OFF",
+          servo: prevSnapshot.vent ? "90°" : "0°",
+          buzzer: prevSnapshot.buzzer ? "ON" : "OFF",
+        });
+        state.history = state.history.slice(-MAX_HISTORY);
+        persistHistory();
+        refreshChartFromDb();
+      }
+
+      function downloadFile(filename, content, mimeType) {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        URL.revokeObjectURL(url);
+      }
+
+      function exportTelemetryCSV() {
+        const rowsData = getFilteredHistory();
+        const headers = ["Tanggal_Waktu", "ISO", "Suhu_C", "Kelembapan_Pct", "Gas_PPM", "SetPoint_C", "Kipas", "Servo", "Buzzer"];
+        const rows = rowsData.map((r) => [r.time, r.iso || "", r.temp, r.hum, r.gas, r.setpoint, r.fan, r.servo, r.buzzer].join(","));
+        const csv = [headers.join(","), ...rows].join("\n");
+        const rangeTag = `${filterFrom || "all"}_${filterTo || "all"}`;
+        downloadFile(`telemetri_kandang_${rangeTag}.csv`, "\uFEFF" + csv, "text/csv;charset=utf-8;");
+        addLog(`Export CSV: ${rowsData.length} baris (${filterFrom || "…"} s/d ${filterTo || "…"}).`, "success");
+      }
+
+      function exportReportJSON() {
+        const hist = getFilteredHistory();
+        const logs = getFilteredLogs();
+        const report = {
+          project: "Smart Farming IoT - Kandang Ayam ESP32",
+          exported_at: new Date().toISOString(),
+          filter: { from: filterFrom, to: filterTo },
+          current_state: {
+            temp: state.temp,
+            hum: state.hum,
+            gas: state.gas,
+            setpoint: state.setpoint,
+            maxTemp: state.maxTemp,
+            maxGas: state.maxGas,
+            manualMode: state.manualMode,
+            connected: state.connected,
+          },
+          telemetry_history: hist,
+          activity_logs: logs,
+        };
+        const rangeTag = `${filterFrom || "all"}_${filterTo || "all"}`;
+        downloadFile(`laporan_iot_kandang_${rangeTag}.json`, JSON.stringify(report, null, 2), "application/json");
+        addLog(`Export JSON: ${hist.length} telemetri + ${logs.length} log.`, "success");
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        loadDb();
+        lucide.createIcons();
+        initDateFilters();
+        initChart();
+        renderLogs();
+        updateDbStats();
+        setInterval(() => {
+          document.getElementById("clock").innerText = new Date().toLocaleTimeString();
+        }, 1000);
+        setInterval(() => {
+          stepAutoStream();
+          pushTelemetryPoint();
+          // Jika data ESP32 berhenti (>8s), buka kembali mode simulasi lokal
+          if (state.connected && state.lastEsp32At > 0 && Date.now() - state.lastEsp32At > 8000) {
+            state.lastEsp32At = 0;
+            setSensorInputsLocked(false);
+            document.getElementById("conn-status-text").innerText = "Status: Broker OK — menunggu data ESP32...";
+            document.getElementById("conn-status-text").className = "text-xs font-mono px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40";
+            document.getElementById("header-conn-badge").innerText = "Menunggu ESP32";
+            document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full";
+            evaluateSystem();
+          }
+        }, 2500);
+        setInterval(logPeriodicSensorStatus, 15 * 60 * 1000);
+      });
+    </script>
+  </body>
+</html>
