@@ -348,7 +348,30 @@
               <span id="chart-sync-status" class="text-emerald-400 font-mono">Sinkronisasi aktif (tiap 2.5s)</span>
               <span id="db-stats" class="text-slate-400 font-mono">DB: 0 telemetri · 0 log</span>
             </div>
-            <div class="h-72"><canvas id="telemetryChart"></canvas></div>
+            <div class="grid grid-cols-1 gap-4">
+              <div class="space-y-2">
+                <h3 class="text-xs font-semibold text-rose-300 uppercase tracking-wide">Grafik Suhu (°C)</h3>
+                <div class="h-56"><canvas id="chartTemp"></canvas></div>
+              </div>
+              <div class="space-y-2">
+                <h3 class="text-xs font-semibold text-cyan-300 uppercase tracking-wide">Grafik Kelembapan (%)</h3>
+                <div class="h-56"><canvas id="chartHum"></canvas></div>
+              </div>
+              <div class="space-y-2">
+                <h3 class="text-xs font-semibold text-amber-300 uppercase tracking-wide">Grafik Gas MQ-2 (PPM)</h3>
+                <div class="h-56"><canvas id="chartGas"></canvas></div>
+              </div>
+            </div>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+            <div class="flex justify-between items-center gap-2">
+              <div>
+                <h2 class="text-sm font-bold text-white">Log Kondisi Kandang</h2>
+                <p class="text-[11px] text-slate-400 mt-0.5">Pembaruan otomatis tiap 10 menit — suhu, kelembapan, gas</p>
+              </div>
+              <button onclick="clearConditionLogs()" class="text-xs text-slate-400 hover:text-white shrink-0">Bersihkan</button>
+            </div>
+            <div id="condition-log-container" class="bg-slate-950 border border-slate-800 rounded-xl p-4 font-mono text-xs max-h-56 overflow-y-auto space-y-1.5"></div>
           </div>
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
             <div class="flex justify-between items-center">
@@ -381,19 +404,23 @@
               <h2 class="text-sm font-bold text-white">Konfigurasi Koneksi ESP32 / Wokwi</h2>
               <span id="conn-status-text" class="text-xs font-mono px-2.5 py-1 rounded-full bg-slate-800 text-slate-300"> Status: Simulasi Lokal (Disconnected) </span>
             </div>
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
               <div>
-                <label class="block text-slate-300 mb-1">MQTT Broker / Host</label>
+                <label class="block text-slate-300 mb-1">MQTT Broker / Host (WebSocket)</label>
                 <input id="cfg-mqtt-host" type="text" value="wss://broker.emqx.io:8084/mqtt" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
               </div>
               <div>
-                <label class="block text-slate-300 mb-1">Topic Telemetri / Kontrol</label>
+                <label class="block text-slate-300 mb-1">Topic Telemetri (ESP32 publish)</label>
                 <input id="cfg-mqtt-topic" type="text" value="kandang/esp32/kontrol" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
               </div>
-              <div>
-                <label class="block text-slate-300 mb-1">IP / Endpoint HTTP ESP32</label>
-                <input id="cfg-http-url" type="text" value="http://192.168.1.100/control" class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white font-mono" />
-              </div>
+            </div>
+            <div class="rounded-xl border border-slate-800 bg-slate-950/80 p-3 text-[11px] text-slate-300 space-y-1.5">
+              <p class="font-semibold text-emerald-300">Checklist sinkron Wokwi</p>
+              <p>• Proyek: <a id="wokwi-project-link" href="https://wokwi.com/projects/480944265052728321" target="_blank" rel="noopener noreferrer" class="text-cyan-300 hover:underline font-mono">wokwi.com/projects/480944265052728321</a></p>
+              <p>• ESP32: <span class="font-mono text-slate-200">broker.emqx.io:1883</span> · Web: <span class="font-mono text-slate-200">wss://broker.emqx.io:8084/mqtt</span></p>
+              <p>• Topic PUB: <span class="font-mono text-slate-200">kandang/esp32/kontrol</span> · Topic SUB/CMD: <span class="font-mono text-slate-200">kandang/esp32/kontrol/cmd</span></p>
+              <p>• Di Wokwi tekan <strong class="text-white">Start</strong> sampai Serial/LCD menampilkan WiFi Connected / Guest.</p>
+              <p id="esp32-last-packet" class="font-mono text-amber-300/90">Paket ESP32 terakhir: belum ada</p>
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <button onclick="saveAndTestConnection()" class="px-4 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs">Simpan & Test Koneksi</button>
@@ -421,9 +448,9 @@
         lastEsp32At: 0,
         mqttHost: "wss://broker.emqx.io:8084/mqtt",
         mqttTopic: "kandang/esp32/kontrol",
-        httpUrl: "http://192.168.1.100/control",
         history: [],
         logs: [],
+        conditionLogs: [],
       };
 
       const prevSnapshot = {
@@ -435,7 +462,7 @@
       };
 
       let isRegisterMode = false;
-      let telemetryChart;
+      let charts = { temp: null, hum: null, gas: null };
       let mqttClient = null;
       let filterFrom = null;
       let filterTo = null;
@@ -444,9 +471,11 @@
         users: "iot_kandang_users",
         history: "iot_kandang_telemetry_db",
         logs: "iot_kandang_logs_db",
+        condition: "iot_kandang_condition_db",
       };
       const MAX_HISTORY = 5000;
       const MAX_LOGS = 1000;
+      const MAX_CONDITION_LOGS = 500;
 
       function getUsers() {
         const saved = localStorage.getItem(DB_KEYS.users);
@@ -461,11 +490,14 @@
         try {
           const hist = JSON.parse(localStorage.getItem(DB_KEYS.history) || "[]");
           const logs = JSON.parse(localStorage.getItem(DB_KEYS.logs) || "[]");
+          const conditions = JSON.parse(localStorage.getItem(DB_KEYS.condition) || "[]");
           state.history = Array.isArray(hist) ? hist : [];
           state.logs = Array.isArray(logs) ? logs : [];
+          state.conditionLogs = Array.isArray(conditions) ? conditions : [];
         } catch (_) {
           state.history = [];
           state.logs = [];
+          state.conditionLogs = [];
         }
       }
 
@@ -475,6 +507,10 @@
 
       function persistLogs() {
         localStorage.setItem(DB_KEYS.logs, JSON.stringify(state.logs.slice(0, MAX_LOGS)));
+      }
+
+      function persistConditionLogs() {
+        localStorage.setItem(DB_KEYS.condition, JSON.stringify(state.conditionLogs.slice(0, MAX_CONDITION_LOGS)));
       }
 
       function formatDateTime(d = new Date()) {
@@ -494,7 +530,7 @@
         const d = new Date(isoOrDatetime);
         if (Number.isNaN(d.getTime())) return String(isoOrDatetime);
         const pad = (n) => String(n).padStart(2, "0");
-        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+        return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
       }
 
       function getFilteredHistory() {
@@ -522,17 +558,29 @@
         if (!el) return;
         const fh = getFilteredHistory().length;
         const fl = getFilteredLogs().length;
-        el.innerText = `DB: ${state.history.length} telemetri · ${state.logs.length} log` + (filterFrom || filterTo ? ` | Filter: ${fh} telemetri · ${fl} log` : "");
+        el.innerText =
+          `DB: ${state.history.length} telemetri · ${state.logs.length} log · ${state.conditionLogs.length} kondisi` +
+          (filterFrom || filterTo ? ` | Filter: ${fh} telemetri · ${fl} log` : "");
       }
 
       function refreshChartFromDb() {
-        if (!telemetryChart) return;
+        if (!charts.temp || !charts.hum || !charts.gas) return;
         const rows = getFilteredHistory().slice(-60);
-        telemetryChart.data.labels = rows.map((r) => chartLabel(r.iso || r.time));
-        telemetryChart.data.datasets[0].data = rows.map((r) => r.temp);
-        telemetryChart.data.datasets[1].data = rows.map((r) => r.setpoint);
-        telemetryChart.data.datasets[2].data = rows.map((r) => r.gas);
-        telemetryChart.update("none");
+        const labels = rows.map((r) => chartLabel(r.iso || r.time));
+
+        charts.temp.data.labels = labels;
+        charts.temp.data.datasets[0].data = rows.map((r) => r.temp);
+        charts.temp.data.datasets[1].data = rows.map((r) => r.setpoint);
+        charts.temp.update("none");
+
+        charts.hum.data.labels = labels;
+        charts.hum.data.datasets[0].data = rows.map((r) => r.hum);
+        charts.hum.update("none");
+
+        charts.gas.data.labels = labels;
+        charts.gas.data.datasets[0].data = rows.map((r) => r.gas);
+        charts.gas.update("none");
+
         updateDbStats();
       }
 
@@ -644,8 +692,8 @@
           document.getElementById(`tab-btn-${t}`).className =
             t === tab ? "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 text-slate-950" : "flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium text-slate-400 hover:text-white";
         });
-        if (tab === "analytics" && telemetryChart) {
-          telemetryChart.resize();
+        if (tab === "analytics") {
+          Object.values(charts).forEach((c) => c && c.resize());
         }
       }
 
@@ -939,6 +987,20 @@
         document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded-full";
       }
 
+      function updateEsp32PacketInfo() {
+        const el = document.getElementById("esp32-last-packet");
+        if (!el) return;
+        if (!state.lastEsp32At) {
+          el.innerText = "Paket ESP32 terakhir: belum ada (Start simulasi Wokwi)";
+          el.className = "font-mono text-amber-300/90";
+          return;
+        }
+        const ageSec = Math.max(0, Math.round((Date.now() - state.lastEsp32At) / 1000));
+        const live = isEsp32Live();
+        el.innerText = `Paket ESP32 terakhir: ${ageSec}s lalu · T:${state.temp}°C H:${state.hum}% G:${state.gas} PPM`;
+        el.className = live ? "font-mono text-emerald-300" : "font-mono text-amber-300/90";
+      }
+
       function markEsp32Live() {
         state.lastEsp32At = Date.now();
         if (state.autoStream) {
@@ -950,6 +1012,7 @@
         document.getElementById("conn-status-text").className = "text-xs font-mono px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
         document.getElementById("header-conn-badge").innerText = "ESP32 Live";
         document.getElementById("header-conn-badge").className = "px-2 py-0.5 text-[11px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full";
+        updateEsp32PacketInfo();
       }
 
       function applyEsp32Telemetry(data) {
@@ -979,7 +1042,6 @@
         }
         state.mqttHost = host;
         state.mqttTopic = document.getElementById("cfg-mqtt-topic").value.trim() || "kandang/esp32/kontrol";
-        state.httpUrl = document.getElementById("cfg-http-url").value.trim();
 
         if (mqttClient) {
           try {
@@ -996,18 +1058,21 @@
           clientId: "web-kandang-" + Math.random().toString(16).slice(2, 10),
           clean: true,
           reconnectPeriod: 3000,
-          connectTimeout: 10000,
+          connectTimeout: 15000,
+          keepalive: 30,
+          protocolVersion: 4,
         });
 
         mqttClient.on("connect", () => {
           markBrokerConnected(true);
-          mqttClient.subscribe(state.mqttTopic, (err) => {
+          mqttClient.subscribe(state.mqttTopic, { qos: 0 }, (err) => {
             if (err) {
               addLog(`Gagal subscribe topic ${state.mqttTopic}: ${err.message}`, "danger");
               return;
             }
             addLog(`Broker terhubung. Menunggu publish ESP32 di topic ${state.mqttTopic}...`, "success");
             addLog("Pastikan simulasi Wokwi sudah di-START agar data LCD muncul di dashboard.", "info");
+            updateEsp32PacketInfo();
           });
           sendControlPayload(prevSnapshot.fan, prevSnapshot.vent, prevSnapshot.buzzer);
         });
@@ -1023,6 +1088,7 @@
             }
           } catch (err) {
             console.error("Format JSON tidak valid:", err);
+            addLog("Paket MQTT diterima tapi JSON tidak valid.", "warning");
           }
         });
 
@@ -1032,10 +1098,12 @@
 
         mqttClient.on("close", () => {
           markBrokerConnected(false);
+          updateEsp32PacketInfo();
         });
 
         mqttClient.on("offline", () => {
           markBrokerConnected(false);
+          updateEsp32PacketInfo();
         });
 
         mqttClient.on("error", (err) => {
@@ -1074,10 +1142,50 @@
       function logPeriodicSensorStatus() {
         const dash = document.getElementById("dashboard-container");
         if (!dash || dash.classList.contains("hidden")) return;
-        addLog(
-          `Info berkala (15 menit): Suhu ${state.temp}°C | Kelembapan ${state.hum}% | Gas ${state.gas} PPM | Set-Point ${state.setpoint}°C`,
-          "info"
+        const tempDanger = state.temp > state.maxTemp || state.temp > state.setpoint;
+        const gasDanger = state.gas > state.maxGas;
+        const status = tempDanger || gasDanger ? "KRITIS" : "AMAN";
+        addConditionLog(
+          `Suhu ${state.temp}°C | Kelembapan ${state.hum}% | Gas ${state.gas} PPM | Set-Point ${state.setpoint}°C`,
+          status
         );
+      }
+
+      function addConditionLog(msg, status = "AMAN") {
+        const now = new Date();
+        state.conditionLogs.unshift({
+          iso: now.toISOString(),
+          time: formatDateTime(now),
+          msg,
+          status,
+        });
+        state.conditionLogs = state.conditionLogs.slice(0, MAX_CONDITION_LOGS);
+        persistConditionLogs();
+        renderConditionLogs();
+        updateDbStats();
+      }
+
+      function renderConditionLogs() {
+        const box = document.getElementById("condition-log-container");
+        if (!box) return;
+        const rows = state.conditionLogs.slice(0, 80);
+        if (!rows.length) {
+          box.innerHTML = `<div class="text-slate-500">Belum ada catatan kondisi. Entri otomatis tiap 10 menit.</div>`;
+          return;
+        }
+        box.innerHTML = rows
+          .map((l) => {
+            const statusClass = l.status === "KRITIS" ? "text-red-400" : "text-emerald-400";
+            return `<div class="border-b border-slate-900 pb-1"><span class="text-slate-500">[${l.time}]</span> <span class="${statusClass} uppercase font-bold">[${l.status}]</span> ${l.msg}</div>`;
+          })
+          .join("");
+      }
+
+      function clearConditionLogs() {
+        state.conditionLogs = [];
+        persistConditionLogs();
+        renderConditionLogs();
+        updateDbStats();
       }
 
       function renderLogs() {
@@ -1102,36 +1210,57 @@
         updateDbStats();
       }
 
+      function makeChartOptions() {
+        return {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false,
+          scales: {
+            x: { ticks: { color: "#94a3b8", maxRotation: 45, minRotation: 0, maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+            y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+          },
+          plugins: {
+            legend: { labels: { color: "#e2e8f0" } },
+          },
+        };
+      }
+
       function initChart() {
-        const ctx = document.getElementById("telemetryChart").getContext("2d");
-        telemetryChart = new Chart(ctx, {
+        charts.temp = new Chart(document.getElementById("chartTemp").getContext("2d"), {
           type: "line",
           data: {
             labels: [],
             datasets: [
-              { label: "Suhu (°C)", data: [], borderColor: "#f43f5e", backgroundColor: "#f43f5e", tension: 0.3 },
-              { label: "Set-Point (°C)", data: [], borderColor: "#10b981", backgroundColor: "#10b981", borderDash: [5, 5], tension: 0.3 },
-              { label: "Gas (PPM)", data: [], borderColor: "#f59e0b", backgroundColor: "#f59e0b", tension: 0.3 },
+              { label: "Suhu (°C)", data: [], borderColor: "#f43f5e", backgroundColor: "#f43f5e33", tension: 0.3, fill: false },
+              { label: "Set-Point (°C)", data: [], borderColor: "#10b981", backgroundColor: "#10b981", borderDash: [5, 5], tension: 0.3, fill: false },
             ],
           },
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
-            scales: {
-              x: { ticks: { color: "#94a3b8", maxRotation: 45, minRotation: 0 }, grid: { color: "#1e293b" } },
-              y: { ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
-            },
-            plugins: {
-              legend: { labels: { color: "#e2e8f0" } },
-            },
-          },
+          options: makeChartOptions(),
         });
+
+        charts.hum = new Chart(document.getElementById("chartHum").getContext("2d"), {
+          type: "line",
+          data: {
+            labels: [],
+            datasets: [{ label: "Kelembapan (%)", data: [], borderColor: "#22d3ee", backgroundColor: "#22d3ee33", tension: 0.3, fill: false }],
+          },
+          options: makeChartOptions(),
+        });
+
+        charts.gas = new Chart(document.getElementById("chartGas").getContext("2d"), {
+          type: "line",
+          data: {
+            labels: [],
+            datasets: [{ label: "Gas (PPM)", data: [], borderColor: "#f59e0b", backgroundColor: "#f59e0b33", tension: 0.3, fill: false }],
+          },
+          options: makeChartOptions(),
+        });
+
         refreshChartFromDb();
       }
 
       function pushTelemetryPoint() {
-        if (!telemetryChart) return;
+        if (!charts.temp) return;
         const now = new Date();
         state.history.push({
           iso: now.toISOString(),
@@ -1188,6 +1317,7 @@
           },
           telemetry_history: hist,
           activity_logs: logs,
+          condition_logs: state.conditionLogs,
         };
         const rangeTag = `${filterFrom || "all"}_${filterTo || "all"}`;
         downloadFile(`laporan_iot_kandang_${rangeTag}.json`, JSON.stringify(report, null, 2), "application/json");
@@ -1200,9 +1330,11 @@
         initDateFilters();
         initChart();
         renderLogs();
+        renderConditionLogs();
         updateDbStats();
         setInterval(() => {
           document.getElementById("clock").innerText = new Date().toLocaleTimeString();
+          updateEsp32PacketInfo();
         }, 1000);
         setInterval(() => {
           stepAutoStream();
@@ -1218,7 +1350,7 @@
             evaluateSystem();
           }
         }, 2500);
-        setInterval(logPeriodicSensorStatus, 15 * 60 * 1000);
+        setInterval(logPeriodicSensorStatus, 10 * 60 * 1000);
       });
     </script>
   </body>
